@@ -10,7 +10,7 @@ import EditActions from "./EditActions";
 
 interface Props {
   bookmark: Bookmark;
-  coverVersion: number;
+  coverVersion: string;
   onToggleTag: (tag: string) => void;
   /** 解锁后才为 true；为 false 时卡片上不会出现改/删 */
   canWrite: boolean;

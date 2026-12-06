@@ -308,7 +308,7 @@ export function updateBookmark(id: number, patch: UpdateInput): Bookmark {
   const updated = getBookmark(id);
   if (!updated) throw new NavError(`书签不存在：${id}`, 404);
   if (urlChanged) {
-    discardArchive(id);
+    discardArchive(id, { keepCustomCover: true });
     if (process.env.NAV_DISABLE_CAPTURE !== "1") scheduleCapture(id);
   }
   return updated;

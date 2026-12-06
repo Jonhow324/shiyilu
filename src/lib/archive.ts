@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -30,6 +31,10 @@ export function coverTypePath(id: number): string {
   return filePath("covers", id, "type");
 }
 
+function customCoverPath(id: number): string {
+  return filePath("covers", id, "custom.webp");
+}
+
 export function snapshotPath(id: number): string {
   return filePath("snapshots", id, "html");
 }
@@ -38,9 +43,47 @@ export function hasCover(id: number): boolean {
   return fs.existsSync(coverPath(id));
 }
 
-/** 封面替换后，陈列用新的图片地址绕过浏览器缓存。 */
-export function coverVersion(id: number): number {
-  return fs.statSync(coverPath(id), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+export interface CoverState {
+  custom: boolean;
+  version: string;
+}
+
+/** 封面来源或文件变化后，陈列切换到新的图片地址。 */
+export function getCoverState(id: number): CoverState {
+  const custom = fs.statSync(customCoverPath(id), { throwIfNoEntry: false });
+  if (custom) return { custom: true, version: `custom-${custom.mtimeMs}` };
+
+  const automatic = fs.statSync(coverPath(id), { throwIfNoEntry: false });
+  return { custom: false, version: `auto-${automatic?.mtimeMs ?? 0}` };
+}
+
+export function hasCustomCover(id: number): boolean {
+  return fs.existsSync(customCoverPath(id));
+}
+
+export function readCustomCover(id: number): Buffer | null {
+  try {
+    return fs.readFileSync(customCoverPath(id));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+export function writeCustomCover(id: number, body: Buffer): void {
+  const destination = customCoverPath(id);
+  const temporary = `${destination}.${randomUUID()}.tmp`;
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  try {
+    fs.writeFileSync(temporary, body);
+    fs.renameSync(temporary, destination);
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
+}
+
+export function removeCustomCover(id: number): void {
+  fs.rmSync(customCoverPath(id), { force: true });
 }
 
 export function hasSnapshot(id: number): boolean {
@@ -86,9 +129,9 @@ export function removeCover(id: number): void {
   }
 }
 
-/** 删除这一条的封面和快照。文件不存在不算错。 */
-export function removeArchive(id: number): void {
-  for (const file of [coverPath(id), coverTypePath(id), snapshotPath(id)]) {
-    fs.rmSync(file, { force: true });
-  }
+/** 网址变化时清理抓取结果，删除书签时也清理上传的封面。 */
+export function removeArchive(id: number, keepCustomCover: boolean): void {
+  removeCover(id);
+  fs.rmSync(snapshotPath(id), { force: true });
+  if (!keepCustomCover) removeCustomCover(id);
 }

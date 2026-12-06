@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import type { Bookmark } from "@/lib/bookmarks";
 import { parseTagInput } from "@/lib/tags";
 import PaperModal from "./PaperModal";
@@ -17,9 +17,16 @@ interface Props {
   bookmark: Bookmark | null;
   /** 返回错误文案表示没写成，返回 null 表示成功 */
   onSubmit: (payload: BookmarkPayload) => Promise<string | null>;
-  onRefreshCover: (bookmark: Bookmark) => Promise<string | null>;
+  customCover: boolean;
+  coverBusy: boolean;
+  onRefreshCover: () => void;
+  onUploadCover: (file: File) => void;
+  onRestoreCover: () => void;
   onClose: () => void;
 }
+
+const COVER_BUTTON =
+  "border border-ink/25 px-3 py-2 text-sm text-ink transition-colors enabled:cursor-pointer enabled:hover:border-ink/60 disabled:opacity-60";
 
 const FIELD =
   "mt-2 w-full border border-ink-line bg-transparent px-3 py-2 text-sm text-ink outline-none placeholder:text-ink/35 focus:border-ink/50";
@@ -28,7 +35,11 @@ const FIELD =
 export default function BookmarkFormLayer({
   bookmark,
   onSubmit,
+  customCover,
+  coverBusy,
   onRefreshCover,
+  onUploadCover,
+  onRestoreCover,
   onClose,
 }: Props) {
   const [title, setTitle] = useState(bookmark?.title ?? "");
@@ -37,25 +48,13 @@ export default function BookmarkFormLayer({
   const [tagInput, setTagInput] = useState(bookmark?.tags.join(", ") ?? "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [refreshingCover, setRefreshingCover] = useState(false);
-  const [coverStatus, setCoverStatus] = useState<{ success: boolean; message: string } | null>(null);
   const urlChanged = bookmark !== null && url.trim() !== bookmark.url;
-
-  async function handleRefreshCover() {
-    if (!bookmark || busy || refreshingCover || urlChanged) return;
-
-    setRefreshingCover(true);
-    setCoverStatus(null);
-    const message = await onRefreshCover(bookmark);
-    setRefreshingCover(false);
-    setCoverStatus(
-      message ? { success: false, message } : { success: true, message: "封面已更新。" },
-    );
-  }
+  const coverDisabled = busy || coverBusy || urlChanged;
+  const fileInput = useRef<HTMLInputElement>(null);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || refreshingCover) return;
+    if (busy || coverBusy) return;
 
     setBusy(true);
     setError(null);
@@ -124,26 +123,43 @@ export default function BookmarkFormLayer({
         </label>
 
         {bookmark ? (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-ink-line pt-3">
-            <button
-              type="button"
-              onClick={() => void handleRefreshCover()}
-              disabled={busy || refreshingCover || urlChanged}
-              className="border border-ink/25 px-3 py-2 text-sm text-ink transition-colors enabled:hover:border-ink/60 disabled:opacity-60"
-            >
-              {refreshingCover ? "正在获取封面…" : "重新获取封面"}
-            </button>
-            {urlChanged ? (
-              <p className="text-sm text-ink-soft">保存新网址后会自动获取封面。</p>
-            ) : (
-              <p
-                role="status"
-                className={`text-sm ${coverStatus?.success === false ? "text-seal" : "text-ink-soft"}`}
+          <section aria-label="封面" className="space-y-2 border-t border-ink-line pt-3" aria-busy={coverBusy}>
+            <p className="text-sm text-ink-soft">
+              {customCover ? "当前使用自定义封面" : "当前使用自动封面"}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <input
+                ref={fileInput}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                hidden
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  if (file && !coverDisabled) onUploadCover(file);
+                }}
+              />
+              <button
+                type="button"
+                disabled={coverDisabled}
+                onClick={() => fileInput.current?.click()}
+                className={COVER_BUTTON}
               >
-                {coverStatus?.message}
-              </p>
-            )}
-          </div>
+                {customCover ? "更换自定义封面" : "上传自定义封面"}
+              </button>
+              <button
+                type="button"
+                onClick={customCover ? onRestoreCover : onRefreshCover}
+                disabled={coverDisabled}
+                className={COVER_BUTTON}
+              >
+                {customCover ? "恢复自动封面" : "重新获取封面"}
+              </button>
+            </div>
+            <p className="text-sm text-ink-soft">
+              {urlChanged ? "保存网址后可继续编辑封面。" : "支持 JPEG、PNG、WebP，最大 5 MB。封面会公开展示。"}
+            </p>
+          </section>
         ) : null}
 
         {error ? (
@@ -155,7 +171,7 @@ export default function BookmarkFormLayer({
         <div className="mt-1 flex items-center gap-5">
           <button
             type="submit"
-            disabled={busy || refreshingCover}
+            disabled={busy || coverBusy}
             className="border border-ink bg-ink px-4 py-2 font-mono text-[10px] tracking-[0.16em] text-paper uppercase transition-opacity hover:opacity-90 disabled:opacity-60"
           >
             {busy ? "保存中" : "保存"}

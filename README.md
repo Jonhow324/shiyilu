@@ -27,7 +27,7 @@
 
 封面还没抓到时，卡片显示「显影中」，过几秒再问一次。快照文件存在时，标题旁出现「快照」。
 
-访客看不到写入。页脚「编辑」输入 Read Token，只存在这台浏览器。解锁后才有「新收录」「改」「删」「取快照」。编辑已有书签时可以点「重新获取封面」，抓取成功后会更新陈列页。
+访客看不到写入。页脚「编辑」输入 Read Token，只存在这台浏览器。解锁后才有「新收录」「改」「删」「取快照」。编辑已有书签时可以点「重新获取封面」，操作进度和结果会显示在右下角。也可以上传 JPEG、PNG 或 WebP（最多 5 MB），或恢复自动封面。上传图片会在陈列页公开展示。
 
 页面不跟随系统暗色。纸色 `#f4f1ea`，墨色 `#191712`，印章红 `#d23f1c`。中文标题用 Noto Serif SC，英文和数字用 Instrument Serif，小字用 JetBrains Mono。
 
@@ -84,6 +84,8 @@ npm run dev      # http://localhost:3000
 | `PATCH` | `/api/bookmarks/[id]` | Bearer | 局部更新。网址变了才重新取封面，并丢掉旧快照 |
 | `DELETE` | `/api/bookmarks/[id]` | Bearer | 删除，连同封面和快照 |
 | `POST` | `/api/bookmarks/[id]/cover` | Bearer | 重新获取已保存网址的封面，成功 204，未取到新图时保留原封面 |
+| `PUT` | `/api/bookmarks/[id]/cover` | Bearer | 请求体为 JPEG、PNG 或 WebP 图片，最多 5 MB。设置自定义封面，成功 204 |
+| `DELETE` | `/api/bookmarks/[id]/cover` | Bearer | 恢复自动封面。有截图时返回 204，暂未取到截图时返回 `200 {"screenshot":false}` |
 | `POST` | `/api/bookmarks/[id]/snapshot` | Bearer | 开工抓正文，立刻 202，不等抓完 |
 | `GET` | `/api/snapshot/[id]` | 公开 | 有快照就返回那一页 HTML，没有就 404 |
 | `GET` | `/api/tags` | 公开 | `[{ tag, count }]` |

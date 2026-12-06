@@ -6,7 +6,7 @@ import { hostOf } from "@/components/Favicon";
 interface Props {
   url: string;
   title: string;
-  version: number;
+  version: string;
 }
 
 /**

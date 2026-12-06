@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, beforeEach, describe, it } from "node:test";
 import { POST as refreshCover } from "../app/api/bookmarks/[id]/cover/route";
-import { coverPath, coverVersion, snapshotPath, writeCover, writeSnapshot } from "./archive";
+import { coverPath, getCoverState, snapshotPath, writeCover, writeSnapshot } from "./archive";
 import { createBookmark, deleteBookmark, updateBookmark } from "./bookmarks";
 import { isRealCover } from "./cover";
 import { captureCover, captureSnapshot } from "./capture";
@@ -108,7 +108,7 @@ describe("重新获取封面", () => {
     writeCover(id, oldCover, "image/jpeg");
     writeSnapshot(id, "旧正文");
     fs.utimesSync(coverPath(id), new Date(0), new Date(0));
-    const version = coverVersion(id);
+    const version = getCoverState(id).version;
     const calls: string[] = [];
     globalThis.fetch = async (input) => {
       calls.push(String(input));
@@ -121,7 +121,7 @@ describe("重新获取封面", () => {
     assert.deepEqual(calls.map((value) => new URL(value).searchParams.get("requeue")), ["true", null, null]);
     assert.ok(calls[0].includes(encodeURIComponent(url)));
     assert.equal(fs.statSync(coverPath(id)).size, 26_000);
-    assert.notEqual(coverVersion(id), version);
+    assert.notEqual(getCoverState(id).version, version);
     assert.equal(fs.readFileSync(snapshotPath(id), "utf8"), "旧正文");
   });
 
@@ -137,14 +137,14 @@ describe("重新获取封面", () => {
     const { id } = createBookmark({ title: "示例", url: "https://example.com/stale" });
     const oldCover = Buffer.alloc(25_000, 1);
     writeCover(id, oldCover, "image/jpeg");
-    const version = coverVersion(id);
+    const version = getCoverState(id).version;
     globalThis.fetch = async (input) => new URL(String(input)).searchParams.has("requeue")
       ? imageResponse(25_000)
       : imageResponse(8_737, "image/gif");
 
     assert.equal((await refresh(id, token)).status, 502);
     assert.deepEqual(fs.readFileSync(coverPath(id)), oldCover);
-    assert.equal(coverVersion(id), version);
+    assert.equal(getCoverState(id).version, version);
   });
 
   it("抓图期间网址变更时，旧任务不能写回封面", async () => {

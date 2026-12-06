@@ -8,6 +8,8 @@ import {
   useTransition,
 } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import type { CoverState } from "@/lib/archive";
 import type { Bookmark, ListOrder } from "@/lib/bookmarks";
 import type { CatalogSummary, CatalogView, TagStat } from "@/lib/catalog";
 import { verifyToken } from "@/lib/token-check";
@@ -29,7 +31,7 @@ import UnlockLayer from "./UnlockLayer";
 interface Props {
   /** 已经按检索词、标签、排序筛好的这一屏 */
   bookmarks: Bookmark[];
-  coverVersions: Record<number, number>;
+  covers: Record<number, CoverState>;
   /** 全库总数，页脚与 Showing 的分母 */
   totalCount: number;
   /** 全库的汇总，不随筛选变化 */
@@ -46,8 +48,16 @@ const QUERY_DEBOUNCE_MS = 250;
 
 type Layer = { kind: "unlock" } | { kind: "form"; bookmark: Bookmark | null } | null;
 
+type CoverAction = { kind: "refresh" | "restore" } | { kind: "upload"; file: File };
+
+const COVER_ACTIONS = {
+  refresh: { method: "POST", pending: "正在重新获取封面…", done: "封面已更新", error: "重新获取封面失败" },
+  upload: { method: "PUT", pending: "正在上传自定义封面…", done: "已应用自定义封面", error: "封面上传失败" },
+  restore: { method: "DELETE", pending: "正在恢复自动封面…", done: "已恢复自动封面", error: "恢复自动封面失败" },
+} as const;
+
 type WriteResult =
-  | { ok: true }
+  | { ok: true; status: number }
   | { ok: false; error: string; unauthorized?: boolean };
 
 /**
@@ -61,7 +71,7 @@ type WriteResult =
  */
 export default function ExhibitPage({
   bookmarks,
-  coverVersions,
+  covers,
   totalCount,
   summary,
   tags,
@@ -90,6 +100,8 @@ export default function ExhibitPage({
   const [layer, setLayer] = useState<Layer>(null);
   const [layerError, setLayerError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const pendingCoverActions = useRef(new Set<number>());
+  const [busyCovers, setBusyCovers] = useState<ReadonlySet<number>>(() => new Set());
 
   function clearTimer() {
     if (timer.current) {
@@ -173,7 +185,7 @@ export default function ExhibitPage({
   /** 写接口统一入口：带 Bearer，401 就清钥匙并弹出解锁层 */
   async function write(path: string, init: RequestInit): Promise<WriteResult> {
     const headers = new Headers(init.headers);
-    headers.set("Content-Type", "application/json");
+    if (typeof init.body === "string") headers.set("Content-Type", "application/json");
     if (token) headers.set("Authorization", `Bearer ${token}`);
 
     let response: Response;
@@ -198,7 +210,7 @@ export default function ExhibitPage({
       return { ok: false, error: data?.error ?? "写入失败，请稍后再试。" };
     }
 
-    return { ok: true };
+    return { ok: true, status: response.status };
   }
 
   /** 解锁层：先拿钥匙去探一个不存在的编号，404 才算对；不对就什么都不存 */
@@ -238,12 +250,37 @@ export default function ExhibitPage({
     window.setTimeout(() => router.refresh(), 4000);
   }
 
-  async function handleRefreshCover(bookmark: Bookmark): Promise<string | null> {
-    const result = await write(`/api/bookmarks/${bookmark.id}/cover`, { method: "POST" });
-    if (!result.ok) return result.error;
+  async function handleCoverAction(bookmark: Bookmark, action: CoverAction) {
+    const { id, title } = bookmark;
+    const pending = pendingCoverActions.current;
+    if (pending.has(id)) return;
 
-    router.refresh();
-    return null;
+    const { method, pending: message, done, error } = COVER_ACTIONS[action.kind];
+    pending.add(id);
+    setBusyCovers(new Set(pending));
+    const options = { id: `cover-${id}`, position: "bottom-right" as const };
+    toast.loading(message, { ...options, description: title });
+    try {
+      const result = await write(`/api/bookmarks/${id}/cover`, {
+        method,
+        body: action.kind === "upload" ? action.file : undefined,
+      });
+      if (!result.ok) {
+        const description = result.error === "internal error" ? "请稍后再试。" : result.error;
+        toast.error(error, { ...options, description: `${title} · ${description}`, duration: 8000 });
+        return;
+      }
+
+      router.refresh();
+      if (action.kind === "restore" && result.status === 200) {
+        toast.info(done, { ...options, description: `${title} · 暂未取到截图。`, duration: 8000 });
+      } else {
+        toast.success(done, { ...options, description: title, duration: 5000 });
+      }
+    } finally {
+      pending.delete(id);
+      setBusyCovers(new Set(pending));
+    }
   }
 
   function handleCreate() {
@@ -311,6 +348,9 @@ export default function ExhibitPage({
       if (timer.current) clearTimeout(timer.current);
     };
   }, []);
+
+  const editedBookmark = layer?.kind === "form" ? layer.bookmark : null;
+  const editedCover = editedBookmark ? covers[editedBookmark.id] : undefined;
 
   return (
     <>
@@ -381,7 +421,7 @@ export default function ExhibitPage({
               <ExhibitCard
                 key={bookmark.id}
                 bookmark={bookmark}
-                coverVersion={coverVersions[bookmark.id]}
+                coverVersion={covers[bookmark.id]?.version ?? "auto-0"}
                 onToggleTag={handleToggleTag}
                 canWrite={canWrite}
                 onEdit={handleEdit}
@@ -424,7 +464,17 @@ export default function ExhibitPage({
           key={layer.bookmark?.id ?? "new"}
           bookmark={layer.bookmark}
           onSubmit={(payload) => handleSave(payload, layer.bookmark)}
-          onRefreshCover={handleRefreshCover}
+          customCover={editedCover?.custom ?? false}
+          coverBusy={editedBookmark !== null && busyCovers.has(editedBookmark.id)}
+          onRefreshCover={() => {
+            if (editedBookmark) void handleCoverAction(editedBookmark, { kind: "refresh" });
+          }}
+          onUploadCover={(file) => {
+            if (editedBookmark) void handleCoverAction(editedBookmark, { kind: "upload", file });
+          }}
+          onRestoreCover={() => {
+            if (editedBookmark) void handleCoverAction(editedBookmark, { kind: "restore" });
+          }}
           onClose={() => setLayer(null)}
         />
       ) : null}

@@ -1,11 +1,11 @@
 import { getDb } from "./db";
-import { readCover, removeCover } from "./archive";
+import { readCover, readCustomCover, removeCover } from "./archive";
 import { scheduleCapture } from "./capture";
 
 /**
  * 封面：浏览器只找自己的 /api/cover。
  *
- * 文件在 data/covers。有就直接给；没有就让后台去抓，这次请求立刻返回「显影中」，
+ * 文件在 data/covers。自定义封面优先，其次是自动封面；都没有就后台去抓并返回「显影中」，
  * 不等 mShots。上游地址不会出现在响应里。
  */
 
@@ -73,27 +73,34 @@ export function handleCoverRequest(rawUrl: string | null | undefined): Response 
 
   if (!row) return developing();
 
-  const stored = readCover(row.id);
-  // 旧逻辑曾把 mShots 占位 GIF 落盘；读到不合格图就删掉再抓。
-  if (
-    stored &&
-    !isRealCover(200, stored.contentType, stored.body.byteLength)
-  ) {
-    removeCover(row.id);
-    scheduleCapture(row.id);
-    return developing();
+  const custom = readCustomCover(row.id);
+  if (custom) return coverResponse(custom, "image/webp", "public, no-cache");
+
+  const automatic = readAutomaticCover(row.id);
+  if (automatic) {
+    return coverResponse(automatic.body, automatic.contentType, "public, max-age=86400");
   }
 
-  if (!stored) {
-    scheduleCapture(row.id);
-    return developing();
-  }
+  scheduleCapture(row.id);
+  return developing();
+}
 
-  return new Response(new Uint8Array(stored.body), {
-    status: 200,
+/** mShots 的大小和格式检查只适用于自动封面。 */
+export function readAutomaticCover(id: number): ReturnType<typeof readCover> {
+  const stored = readCover(id);
+  if (!stored || isRealCover(200, stored.contentType, stored.body.byteLength)) return stored;
+
+  // 旧逻辑曾把 mShots 占位 GIF 落盘。
+  removeCover(id);
+  return null;
+}
+
+function coverResponse(body: Buffer, contentType: string, cacheControl: string): Response {
+  return new Response(new Uint8Array(body), {
     headers: {
-      "Content-Type": stored.contentType,
-      "Cache-Control": "public, max-age=86400",
+      "Content-Type": contentType,
+      "Cache-Control": cacheControl,
+      "X-Content-Type-Options": "nosniff",
     },
   });
 }

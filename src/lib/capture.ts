@@ -226,8 +226,8 @@ export function scheduleSnapshot(id: number): void {
   })();
 }
 
-export function discardArchive(id: number): void {
+export function discardArchive(id: number, { keepCustomCover = false } = {}): void {
   coverJobs.delete(id);
   snapshotsInFlight.delete(id);
-  removeArchive(id);
+  removeArchive(id, keepCustomCover);
 }
