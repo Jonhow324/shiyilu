@@ -17,6 +17,7 @@ interface Props {
   bookmark: Bookmark | null;
   /** 返回错误文案表示没写成，返回 null 表示成功 */
   onSubmit: (payload: BookmarkPayload) => Promise<string | null>;
+  onRefreshCover: (bookmark: Bookmark) => Promise<string | null>;
   onClose: () => void;
 }
 
@@ -24,17 +25,37 @@ const FIELD =
   "mt-2 w-full border border-ink-line bg-transparent px-3 py-2 text-sm text-ink outline-none placeholder:text-ink/35 focus:border-ink/50";
 
 /** 「新收录」与「改」共用的一层：标题、网址、描述、标签 */
-export default function BookmarkFormLayer({ bookmark, onSubmit, onClose }: Props) {
+export default function BookmarkFormLayer({
+  bookmark,
+  onSubmit,
+  onRefreshCover,
+  onClose,
+}: Props) {
   const [title, setTitle] = useState(bookmark?.title ?? "");
   const [url, setUrl] = useState(bookmark?.url ?? "");
   const [description, setDescription] = useState(bookmark?.description ?? "");
   const [tagInput, setTagInput] = useState(bookmark?.tags.join(", ") ?? "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [refreshingCover, setRefreshingCover] = useState(false);
+  const [coverStatus, setCoverStatus] = useState<{ success: boolean; message: string } | null>(null);
+  const urlChanged = bookmark !== null && url.trim() !== bookmark.url;
+
+  async function handleRefreshCover() {
+    if (!bookmark || busy || refreshingCover || urlChanged) return;
+
+    setRefreshingCover(true);
+    setCoverStatus(null);
+    const message = await onRefreshCover(bookmark);
+    setRefreshingCover(false);
+    setCoverStatus(
+      message ? { success: false, message } : { success: true, message: "封面已更新。" },
+    );
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || refreshingCover) return;
 
     setBusy(true);
     setError(null);
@@ -102,6 +123,29 @@ export default function BookmarkFormLayer({ bookmark, onSubmit, onClose }: Props
           />
         </label>
 
+        {bookmark ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-ink-line pt-3">
+            <button
+              type="button"
+              onClick={() => void handleRefreshCover()}
+              disabled={busy || refreshingCover || urlChanged}
+              className="border border-ink/25 px-3 py-2 text-sm text-ink transition-colors enabled:hover:border-ink/60 disabled:opacity-60"
+            >
+              {refreshingCover ? "正在获取封面…" : "重新获取封面"}
+            </button>
+            {urlChanged ? (
+              <p className="text-sm text-ink-soft">保存新网址后会自动获取封面。</p>
+            ) : (
+              <p
+                role="status"
+                className={`text-sm ${coverStatus?.success === false ? "text-seal" : "text-ink-soft"}`}
+              >
+                {coverStatus?.message}
+              </p>
+            )}
+          </div>
+        ) : null}
+
         {error ? (
           <p role="alert" className="text-sm text-seal">
             {error}
@@ -111,7 +155,7 @@ export default function BookmarkFormLayer({ bookmark, onSubmit, onClose }: Props
         <div className="mt-1 flex items-center gap-5">
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || refreshingCover}
             className="border border-ink bg-ink px-4 py-2 font-mono text-[10px] tracking-[0.16em] text-paper uppercase transition-opacity hover:opacity-90 disabled:opacity-60"
           >
             {busy ? "保存中" : "保存"}

@@ -1,38 +1,36 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { hostOf } from "@/components/Favicon";
 
 interface Props {
   url: string;
   title: string;
+  version: number;
 }
 
 /**
  * 封面：请求自己的 /api/cover，浏览器不直接联系截图服务。
  *
- * 占位层永远垫在下面。可见性用 React 状态控制，并在 src 变化后检查
- * img.complete——缓存图有时不触发 onLoad，刷新后不能靠改 DOM style。
+ * 占位层永远垫在下面。封面加载完成后显示，挂载时也检查浏览器缓存里的图。
  */
 const RETRY_LIMIT = 6;
 const RETRY_MS = 5000;
 
-export default function Cover({ url, title }: Props) {
+export default function Cover({ url, title, version }: Props) {
   const host = hostOf(url);
   const initial = (host || title).trim().slice(0, 1).toUpperCase() || "·";
-  const [attempt, setAttempt] = useState({ url, n: 0 });
-  const [visible, setVisible] = useState(false);
-  const imgRef = useRef<HTMLImageElement>(null);
-  const shown = attempt.url === url ? attempt.n : 0;
-  const src = `/api/cover?url=${encodeURIComponent(url)}&t=${shown}`;
-
-  useEffect(() => {
-    setVisible(false);
-    const img = imgRef.current;
-    if (img?.complete && img.naturalWidth > 0) {
-      setVisible(true);
-    }
+  const [attempt, setAttempt] = useState(0);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const retryTimer = useRef<number | null>(null);
+  const src = `/api/cover?url=${encodeURIComponent(url)}&v=${version}&t=${attempt}`;
+  const checkCachedImage = useCallback((img: HTMLImageElement | null) => {
+    if (img?.complete && img.naturalWidth > 0) setLoadedSrc(src);
   }, [src]);
+
+  useEffect(() => () => {
+    if (retryTimer.current !== null) window.clearTimeout(retryTimer.current);
+  }, []);
 
   return (
     <div className="exhibit-cover relative w-full overflow-hidden bg-[#e8e3d6]">
@@ -52,20 +50,23 @@ export default function Cover({ url, title }: Props) {
 
       {/* eslint-disable-next-line @next/next/no-img-element -- 截图由 /api/cover 代理，不走 next/image */}
       <img
-        ref={imgRef}
+        ref={checkCachedImage}
         key={src}
         src={src}
         alt=""
         loading="lazy"
-        onLoad={() => setVisible(true)}
+        onLoad={() => setLoadedSrc(src)}
         onError={() => {
-          setVisible(false);
+          setLoadedSrc(null);
           // 后台还在抓。隔几秒再问一次，问够了就停在「显影中」。
-          if (shown >= RETRY_LIMIT) return;
-          window.setTimeout(() => setAttempt({ url, n: shown + 1 }), RETRY_MS);
+          if (attempt >= RETRY_LIMIT || retryTimer.current !== null) return;
+          retryTimer.current = window.setTimeout(() => {
+            retryTimer.current = null;
+            setAttempt(attempt + 1);
+          }, RETRY_MS);
         }}
         className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-200 ${
-          visible ? "opacity-100" : "opacity-0"
+          loadedSrc === src ? "opacity-100" : "opacity-0"
         }`}
       />
     </div>

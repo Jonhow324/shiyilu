@@ -10,6 +10,7 @@ import EditActions from "./EditActions";
 
 interface Props {
   bookmark: Bookmark;
+  coverVersion: number;
   onToggleTag: (tag: string) => void;
   /** 解锁后才为 true；为 false 时卡片上不会出现改/删 */
   canWrite: boolean;
@@ -21,6 +22,7 @@ interface Props {
 /** 陈列里的一张卡：封面、角标编号、域名与收录日、标题、描述、标签 */
 export default function ExhibitCard({
   bookmark,
+  coverVersion,
   onToggleTag,
   canWrite,
   onEdit,
@@ -42,7 +44,12 @@ export default function ExhibitCard({
         aria-label={`打开 ${bookmark.title}`}
         className="block"
       >
-        <Cover url={bookmark.url} title={bookmark.title} />
+        <Cover
+          key={`${bookmark.url}/${coverVersion}`}
+          url={bookmark.url}
+          title={bookmark.title}
+          version={coverVersion}
+        />
       </a>
 
       <div className="mt-4 flex items-center gap-2.5 border-b border-ink-line pb-2.5">

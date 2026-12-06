@@ -38,6 +38,11 @@ export function hasCover(id: number): boolean {
   return fs.existsSync(coverPath(id));
 }
 
+/** 封面替换后，陈列用新的图片地址绕过浏览器缓存。 */
+export function coverVersion(id: number): number {
+  return fs.statSync(coverPath(id), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+}
+
 export function hasSnapshot(id: number): boolean {
   return fs.existsSync(snapshotPath(id));
 }

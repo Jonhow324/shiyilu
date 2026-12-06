@@ -27,7 +27,7 @@
 
 封面还没抓到时，卡片显示「显影中」，过几秒再问一次。快照文件存在时，标题旁出现「快照」。
 
-访客看不到写入。页脚「编辑」输入 Read Token，只存在这台浏览器。解锁后才有「新收录」「改」「删」「取快照」。
+访客看不到写入。页脚「编辑」输入 Read Token，只存在这台浏览器。解锁后才有「新收录」「改」「删」「取快照」。编辑已有书签时可以点「重新获取封面」，抓取成功后会更新陈列页。
 
 页面不跟随系统暗色。纸色 `#f4f1ea`，墨色 `#191712`，印章红 `#d23f1c`。中文标题用 Noto Serif SC，英文和数字用 Instrument Serif，小字用 JetBrains Mono。
 
@@ -83,6 +83,7 @@ npm run dev      # http://localhost:3000
 | `GET` | `/api/bookmarks/[id]` | 公开 | 单条 |
 | `PATCH` | `/api/bookmarks/[id]` | Bearer | 局部更新。网址变了才重新取封面，并丢掉旧快照 |
 | `DELETE` | `/api/bookmarks/[id]` | Bearer | 删除，连同封面和快照 |
+| `POST` | `/api/bookmarks/[id]/cover` | Bearer | 重新获取已保存网址的封面，成功 204，未取到新图时保留原封面 |
 | `POST` | `/api/bookmarks/[id]/snapshot` | Bearer | 开工抓正文，立刻 202，不等抓完 |
 | `GET` | `/api/snapshot/[id]` | 公开 | 有快照就返回那一页 HTML，没有就 404 |
 | `GET` | `/api/tags` | 公开 | `[{ tag, count }]` |

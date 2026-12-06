@@ -1,8 +1,8 @@
 import { getBookmark } from "./bookmarks";
-import { getDb } from "./db";
 import {
   hasCover,
   hasSnapshot,
+  readCover,
   removeArchive,
   writeCover,
   writeSnapshot,
@@ -13,8 +13,7 @@ import { extractParagraphs, renderSnapshot } from "./snapshot";
 /**
  * 写入之后的后台抓取：封面问 mShots，正文问原站。
  *
- * 两边互不影响。抓取不挡住写入响应，失败只是磁盘上没有文件。
- * 同一条 Bookmark 不会并发抓两次。
+ * 自动抓取不挡住写入响应。同一条书签的封面抓取共用一次请求。
  */
 
 const COVER_ATTEMPTS = 4;
@@ -30,55 +29,84 @@ const SNAPSHOT_TIMEOUT_MS = 10000;
 const SNAPSHOT_MAX_BYTES = 2 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
 
-const inFlight = new Set<number>();
+const coverJobs = new Map<number, Promise<boolean>>();
+const snapshotsInFlight = new Set<number>();
 
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function fetchCoverOnce(url: string, fetchImpl: typeof fetch): Promise<boolean> {
-  const response = await fetchImpl(coverUpstreamUrl(url), {
-    signal: AbortSignal.timeout(COVER_TIMEOUT_MS),
-    cache: "no-store",
-  });
-
-  const contentType = (response.headers.get("content-type") ?? "")
-    .split(";")[0]
-    .trim()
-    .toLowerCase();
-  const body = Buffer.from(await response.arrayBuffer());
-
-  if (!isRealCover(response.status, contentType, body.byteLength)) return false;
-
-  const bookmark = getBookmarkByUrl(url);
-  if (!bookmark) return false;
-  writeCover(bookmark.id, body, contentType || "image/jpeg");
-  return true;
+interface CoverImage {
+  body: Buffer;
+  contentType: string;
 }
 
-function getBookmarkByUrl(url: string): { id: number } | null {
-  const row = getDb().prepare("SELECT id FROM bookmarks WHERE url = ?").get(url) as
-    | { id: number }
-    | undefined;
-  return row ?? null;
+async function fetchCoverOnce(url: string, fetchImpl: typeof fetch): Promise<CoverImage | null> {
+  try {
+    const response = await fetchImpl(url, {
+      signal: AbortSignal.timeout(COVER_TIMEOUT_MS),
+      cache: "no-store",
+    });
+    const contentType = (response.headers.get("content-type") ?? "")
+      .split(";")[0]
+      .trim()
+      .toLowerCase();
+    const body = Buffer.from(await response.arrayBuffer());
+
+    return isRealCover(response.status, contentType, body.byteLength)
+      ? { body, contentType }
+      : null;
+  } catch {
+    return null;
+  }
 }
 
-/** 问 mShots，最多四次。占位图不落盘。 */
-export async function captureCover(
-  id: number,
-  fetchImpl: typeof fetch = fetch,
-): Promise<void> {
-  const bookmark = getBookmark(id);
-  if (!bookmark) return;
+/** mShots 重新排队时可能先返回旧图，用它作为后续轮询的比较基准。 */
+async function fetchCover(
+  url: string,
+  fetchImpl: typeof fetch,
+  refresh?: { previous: CoverImage | null },
+): Promise<CoverImage | null> {
+  const queuedImage = refresh
+    ? await fetchCoverOnce(coverUpstreamUrl(url, true), fetchImpl)
+    : null;
+  const storedImage = refresh?.previous;
 
   for (let attempt = 0; attempt < COVER_ATTEMPTS; attempt += 1) {
-    try {
-      if (await fetchCoverOnce(bookmark.url, fetchImpl)) return;
-    } catch {
-      // 超时或网络错误，跟占位图一样再试
+    if (refresh || attempt > 0) await wait(coverRetryDelay());
+    const image = await fetchCoverOnce(coverUpstreamUrl(url), fetchImpl);
+    if (!image) continue;
+    if (storedImage && (storedImage.body.equals(image.body) || queuedImage?.body.equals(image.body))) {
+      continue;
     }
-    if (attempt < COVER_ATTEMPTS - 1) await wait(coverRetryDelay());
+    return image;
   }
+  return null;
+}
+
+/** 抓到有效封面才落盘。编辑时可要求 mShots 重新截图。 */
+export async function captureCover(
+  id: number,
+  { refresh = false, fetchImpl = fetch }: { refresh?: boolean; fetchImpl?: typeof fetch } = {},
+): Promise<boolean> {
+  const pending = coverJobs.get(id);
+  if (pending) return pending;
+
+  const bookmark = getBookmark(id);
+  if (!bookmark) return false;
+  const { url } = bookmark;
+
+  const job = fetchCover(url, fetchImpl, refresh ? { previous: readCover(id) } : undefined)
+    .then((image) => {
+      if (!image || coverJobs.get(id) !== job || getBookmark(id)?.url !== url) return false;
+      writeCover(id, image.body, image.contentType);
+      return true;
+    })
+    .finally(() => {
+      if (coverJobs.get(id) === job) coverJobs.delete(id);
+    });
+  coverJobs.set(id, job);
+  return job;
 }
 
 interface FetchedPage {
@@ -176,37 +204,30 @@ export async function captureSnapshot(
 
 /** 收录后只抓封面。快照要等人点了「取快照」才抓。 */
 export function scheduleCapture(id: number): void {
-  if (inFlight.has(id) || hasCover(id)) return;
-
-  inFlight.add(id);
-  void (async () => {
-    try {
-      await captureCover(id);
-    } catch {
-      // 封面失败就留着「显影中」
-    } finally {
-      inFlight.delete(id);
-    }
-  })();
+  if (coverJobs.has(id) || hasCover(id)) return;
+  void captureCover(id).catch(() => {
+    // 封面失败就留着「显影中」
+  });
 }
 
 /** 按需抓正文。已有快照就不重抓。 */
 export function scheduleSnapshot(id: number): void {
-  if (inFlight.has(id) || hasSnapshot(id)) return;
+  if (snapshotsInFlight.has(id) || hasSnapshot(id)) return;
 
-  inFlight.add(id);
+  snapshotsInFlight.add(id);
   void (async () => {
     try {
       await captureSnapshot(id);
     } catch {
       // 抓不到就不写文件
     } finally {
-      inFlight.delete(id);
+      snapshotsInFlight.delete(id);
     }
   })();
 }
 
 export function discardArchive(id: number): void {
-  inFlight.delete(id);
+  coverJobs.delete(id);
+  snapshotsInFlight.delete(id);
   removeArchive(id);
 }

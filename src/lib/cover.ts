@@ -48,8 +48,9 @@ export function parseCoverTarget(raw: string | null | undefined): CoverTarget {
 }
 
 /** 拼上游取图地址。只在服务器抓取时用，不回给浏览器。 */
-export function coverUpstreamUrl(target: string): string {
-  return `https://s.wordpress.com/mshots/v1/${encodeURIComponent(target)}?w=${COVER_WIDTH}`;
+export function coverUpstreamUrl(target: string, requeue = false): string {
+  const url = `https://s.wordpress.com/mshots/v1/${encodeURIComponent(target)}?w=${COVER_WIDTH}`;
+  return requeue ? `${url}&requeue=true` : url;
 }
 
 function developing(): Response {

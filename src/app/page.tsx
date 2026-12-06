@@ -1,3 +1,4 @@
+import { coverVersion } from "@/lib/archive";
 import type { ListOrder } from "@/lib/bookmarks";
 import { listBookmarks } from "@/lib/bookmarks";
 import type { CatalogView } from "@/lib/catalog";
@@ -37,6 +38,7 @@ export default async function Home({ searchParams }: PageProps<"/">) {
   return (
     <ExhibitPage
       bookmarks={bookmarks}
+      coverVersions={Object.fromEntries(bookmarks.map(({ id }) => [id, coverVersion(id)]))}
       totalCount={all.length}
       summary={summary}
       tags={tagStats}

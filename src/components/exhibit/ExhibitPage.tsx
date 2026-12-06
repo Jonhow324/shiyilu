@@ -29,6 +29,7 @@ import UnlockLayer from "./UnlockLayer";
 interface Props {
   /** 已经按检索词、标签、排序筛好的这一屏 */
   bookmarks: Bookmark[];
+  coverVersions: Record<number, number>;
   /** 全库总数，页脚与 Showing 的分母 */
   totalCount: number;
   /** 全库的汇总，不随筛选变化 */
@@ -60,6 +61,7 @@ type WriteResult =
  */
 export default function ExhibitPage({
   bookmarks,
+  coverVersions,
   totalCount,
   summary,
   tags,
@@ -236,6 +238,14 @@ export default function ExhibitPage({
     window.setTimeout(() => router.refresh(), 4000);
   }
 
+  async function handleRefreshCover(bookmark: Bookmark): Promise<string | null> {
+    const result = await write(`/api/bookmarks/${bookmark.id}/cover`, { method: "POST" });
+    if (!result.ok) return result.error;
+
+    router.refresh();
+    return null;
+  }
+
   function handleCreate() {
     setNotice(null);
     setLayer({ kind: "form", bookmark: null });
@@ -371,6 +381,7 @@ export default function ExhibitPage({
               <ExhibitCard
                 key={bookmark.id}
                 bookmark={bookmark}
+                coverVersion={coverVersions[bookmark.id]}
                 onToggleTag={handleToggleTag}
                 canWrite={canWrite}
                 onEdit={handleEdit}
@@ -413,6 +424,7 @@ export default function ExhibitPage({
           key={layer.bookmark?.id ?? "new"}
           bookmark={layer.bookmark}
           onSubmit={(payload) => handleSave(payload, layer.bookmark)}
+          onRefreshCover={handleRefreshCover}
           onClose={() => setLayer(null)}
         />
       ) : null}
